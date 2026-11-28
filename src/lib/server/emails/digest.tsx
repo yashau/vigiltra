@@ -122,15 +122,30 @@ function Stats({ stats }: { stats: Array<{ n: number; label: string; tone: Tone 
 				margin: '4px 0 8px'
 			}}
 		>
-			<table role="presentation" cellPadding={0} cellSpacing={0} border={0} width="100%">
+			{/* Fixed layout so each count gets a third of the width whatever its label's length;
+			    some clients (Outlook's apps) otherwise size the columns to their content and the
+			    labels run into each other. */}
+			<table
+				role="presentation"
+				cellPadding={0}
+				cellSpacing={0}
+				border={0}
+				width="100%"
+				style={{ width: '100%', tableLayout: 'fixed' }}
+			>
 				<tbody>
 					<tr>
-						{stats.map((s) => (
+						{stats.map((s, i) => (
 							<td
 								key={s.label}
-								className="vg-stat"
+								className={i > 0 ? 'vg-rule' : undefined}
 								width="33%"
-								style={{ width: '33%', verticalAlign: 'top' }}
+								style={{
+									width: '33%',
+									verticalAlign: 'top',
+									padding: i === 0 ? '0 12px 0 0' : '0 12px',
+									borderLeft: i > 0 ? `1px solid ${light.border}` : undefined
+								}}
 							>
 								<div
 									className={s.n > 0 ? `vg-text-${s.tone}` : 'vg-muted-fg'}
