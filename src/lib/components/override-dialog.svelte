@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button';
+	import { refreshAll } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Dialog,
 		DialogContent,
@@ -10,16 +10,16 @@
 		DialogHeader,
 		DialogTitle,
 		DialogTrigger
-	} from '$lib/components/ui/dialog';
-	import { Label } from '$lib/components/ui/label';
+	} from '#lib/components/ui/dialog/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
 	import {
 		Select,
 		SelectContent,
 		SelectItem,
 		SelectTrigger
-	} from '$lib/components/ui/select';
-	import { Switch } from '$lib/components/ui/switch';
-	import type { PublicNotificationChannel, ThresholdTemplate } from '$lib/server/db/schema';
+	} from '#lib/components/ui/select/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import type { PublicNotificationChannel, ThresholdTemplate } from '#lib/server/db/schema.ts';
 	import type { Snippet } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -31,7 +31,7 @@
 		channelOverrideIds: string[] | null;
 		templates: ThresholdTemplate[];
 		channels: PublicNotificationChannel[];
-		trigger: Snippet;
+		trigger: Snippet<[Record<string, unknown>]>;
 	};
 
 	let {
@@ -58,10 +58,10 @@
 	});
 
 	function toggleChannel(id: string, checked: boolean) {
-		const next = new Set(selectedChannels);
-		if (checked) next.add(id);
-		else next.delete(id);
-		selectedChannels = next;
+		// Reassign a fresh Set so $state picks up the change.
+		selectedChannels = checked
+			? new Set([...selectedChannels, id])
+			: new Set([...selectedChannels].filter((x) => x !== id));
 	}
 
 	const templateLabel = $derived.by(() => {
@@ -72,29 +72,32 @@
 
 <Dialog bind:open>
 	<DialogTrigger>
-		{@render trigger()}
+		{#snippet child({ props })}
+			{@render trigger(props)}
+		{/snippet}
 	</DialogTrigger>
 	<DialogContent>
 		<DialogHeader>
 			<DialogTitle>Override for {displayName}</DialogTitle>
 			<DialogDescription>
-				Pick a template and channels specific to this app registration. Leave blank to inherit
-				the global defaults.
+				Pick a template and channels specific to this app registration. Leave blank to inherit the
+				global defaults.
 			</DialogDescription>
 		</DialogHeader>
 
 		<form
 			method="POST"
 			action="?/saveOverride"
-			use:enhance={() => async ({ result }) => {
-				if (result.type === 'success') {
-					toast.success('Override saved');
-					open = false;
-					await invalidateAll();
-				} else if (result.type === 'failure') {
-					toast.error(String(result.data?.error ?? 'Save failed'));
-				}
-			}}
+			use:enhance={() =>
+				async ({ result }) => {
+					if (result.type === 'success') {
+						toast.success('Override saved');
+						open = false;
+						await refreshAll();
+					} else if (result.type === 'failure') {
+						toast.error(String(result.data?.error ?? 'Save failed'));
+					}
+				}}
 			class="flex flex-col gap-5"
 		>
 			<input type="hidden" name="objectId" value={objectId} />
@@ -121,7 +124,7 @@
 				<div class="flex items-center justify-between gap-2">
 					<div>
 						<div class="text-sm font-medium">Custom channels</div>
-						<p class="text-muted-foreground text-xs">
+						<p class="text-xs text-muted-foreground">
 							When off, this app uses the global channel list.
 						</p>
 					</div>
@@ -130,7 +133,7 @@
 
 				{#if useCustomChannels}
 					{#if channels.length === 0}
-						<p class="text-muted-foreground text-sm">
+						<p class="text-sm text-muted-foreground">
 							No channels exist yet — create some on the Channels page.
 						</p>
 					{:else}
@@ -139,7 +142,7 @@
 								<li class="flex items-center justify-between gap-2">
 									<div>
 										<div class="text-sm">{c.name}</div>
-										<div class="text-muted-foreground text-xs">{c.type}</div>
+										<div class="text-xs text-muted-foreground">{c.type}</div>
 									</div>
 									<Switch
 										checked={selectedChannels.has(c.id)}

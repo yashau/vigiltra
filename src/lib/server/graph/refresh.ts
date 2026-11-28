@@ -1,7 +1,8 @@
-import { sql } from 'drizzle-orm';
+import { notInArray, sql } from 'drizzle-orm';
 import type { Db } from '../db';
 import {
 	appRegistrations,
+	appRegOverrides,
 	credentials,
 	refreshStatus,
 	type NewAppRegistration,
@@ -63,6 +64,17 @@ export async function refreshGraphCache(db: Db, env: GraphEnv): Promise<void> {
 	for (let i = 0; i < credRows.length; i += CRED_CHUNK) {
 		stmts.push(db.insert(credentials).values(credRows.slice(i, i + CRED_CHUNK)));
 	}
+	// Drop overrides for apps that no longer exist in Entra (deleted app registrations).
+	stmts.push(
+		db
+			.delete(appRegOverrides)
+			.where(
+				notInArray(
+					appRegOverrides.appObjectId,
+					db.select({ id: appRegistrations.objectId }).from(appRegistrations)
+				)
+			)
+	);
 	stmts.push(
 		db
 			.update(refreshStatus)
@@ -92,10 +104,7 @@ export async function refreshGraphCache(db: Db, env: GraphEnv): Promise<void> {
 	}
 }
 
-function mergeAppsAndServicePrincipals(
-	apps: FetchedApp[],
-	samlSps: FetchedApp[]
-): FetchedApp[] {
+function mergeAppsAndServicePrincipals(apps: FetchedApp[], samlSps: FetchedApp[]): FetchedApp[] {
 	const byAppId = new Map<string, FetchedApp>();
 	for (const app of apps) byAppId.set(app.appId, app);
 

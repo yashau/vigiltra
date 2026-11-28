@@ -32,3 +32,4 @@ worker-configuration.d.ts
 # Vite
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
+.vitest/

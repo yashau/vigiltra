@@ -14,6 +14,7 @@ export type ThresholdSchedule = {
 
 export type NotificationRunSummary = {
 	credentials_fired: number;
+	credentials_unrouted?: number;
 	channels_hit: number;
 	errors: string[];
 };
@@ -48,10 +49,11 @@ export const thresholdTemplates = sqliteTable('threshold_templates', {
 		.$onUpdate(() => new Date())
 });
 
+// No foreign key to app_registrations on purpose: every refresh deletes and
+// re-inserts the whole Graph cache, and a cascading FK would wipe every override
+// each time. Overrides for apps that vanished from Graph are pruned by the refresh.
 export const appRegOverrides = sqliteTable('app_reg_overrides', {
-	appObjectId: text()
-		.primaryKey()
-		.references(() => appRegistrations.objectId, { onDelete: 'cascade' }),
+	appObjectId: text().primaryKey(),
 	appId: text().notNull(),
 	monitoringEnabled: integer({ mode: 'boolean' }).notNull().default(true),
 	templateId: text().references(() => thresholdTemplates.id, { onDelete: 'set null' }),

@@ -1,23 +1,23 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
+	import { refreshAll } from '$app/navigation';
+	import { Badge } from '#lib/components/ui/badge/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Card,
 		CardContent,
 		CardDescription,
 		CardHeader,
 		CardTitle
-	} from '$lib/components/ui/card';
-	import { Label } from '$lib/components/ui/label';
+	} from '#lib/components/ui/card/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
 	import {
 		Select,
 		SelectContent,
 		SelectItem,
 		SelectTrigger
-	} from '$lib/components/ui/select';
-	import { Switch } from '$lib/components/ui/switch';
+	} from '#lib/components/ui/select/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import { CircleCheck, CircleX } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import type { PageData } from './$types';
@@ -33,10 +33,10 @@
 	});
 
 	function toggleChannel(id: string, checked: boolean) {
-		const next = new Set(enabledChannels);
-		if (checked) next.add(id);
-		else next.delete(id);
-		enabledChannels = next;
+		// Reassign a fresh Set so $state picks up the change.
+		enabledChannels = checked
+			? new Set([...enabledChannels, id])
+			: new Set([...enabledChannels].filter((x) => x !== id));
 	}
 
 	const selectedTemplateName = $derived(
@@ -70,7 +70,7 @@
 <div class="flex flex-col gap-6">
 	<header>
 		<h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
-		<p class="text-muted-foreground text-sm">
+		<p class="text-sm text-muted-foreground">
 			Defaults applied to every app registration unless overridden.
 		</p>
 	</header>
@@ -86,14 +86,15 @@
 			<form
 				method="POST"
 				action="?/updateDefaults"
-				use:enhance={() => async ({ result }) => {
-					if (result.type === 'success') {
-						toast.success('Defaults saved');
-						await invalidateAll();
-					} else if (result.type === 'failure') {
-						toast.error(String(result.data?.error ?? 'Save failed'));
-					}
-				}}
+				use:enhance={() =>
+					async ({ result }) => {
+						if (result.type === 'success') {
+							toast.success('Defaults saved');
+							await refreshAll();
+						} else if (result.type === 'failure') {
+							toast.error(String(result.data?.error ?? 'Save failed'));
+						}
+					}}
 				class="flex flex-col gap-6"
 			>
 				<div class="flex flex-col gap-2">
@@ -113,12 +114,13 @@
 
 				<div class="flex flex-col gap-2">
 					<Label>Global notification channels</Label>
-					<p class="text-muted-foreground text-xs">
+					<p class="text-xs text-muted-foreground">
 						Every monitored app registration uses these channels unless it has its own override.
 					</p>
 					{#if data.channels.length === 0}
-						<p class="text-muted-foreground text-sm">
-							No channels yet — create some on the <a href="/channels" class="underline">Channels</a>
+						<p class="text-sm text-muted-foreground">
+							No channels yet — create some on the <a href="/channels" class="underline">Channels</a
+							>
 							page.
 						</p>
 					{:else}
@@ -127,7 +129,7 @@
 								<li class="flex items-center justify-between gap-2">
 									<div>
 										<div class="text-sm font-medium">{channel.name}</div>
-										<div class="text-muted-foreground text-xs">{channel.type}</div>
+										<div class="text-xs text-muted-foreground">{channel.type}</div>
 									</div>
 									<Switch
 										checked={enabledChannels.has(channel.id)}
@@ -151,6 +153,48 @@
 
 	<Card>
 		<CardHeader>
+			<CardTitle>Recent daily runs</CardTitle>
+			<CardDescription>
+				The last 14 digest runs (09:00 UTC). A failed run also sends an alert to your channels.
+			</CardDescription>
+		</CardHeader>
+		<CardContent>
+			{#if data.runs.length === 0}
+				<p class="text-sm text-muted-foreground">No runs recorded yet.</p>
+			{:else}
+				<ul class="flex flex-col divide-y">
+					{#each data.runs as run (run.runDate)}
+						<li class="flex flex-col gap-1 py-2 text-sm">
+							<div class="flex items-center justify-between gap-2">
+								<span class="font-medium tabular-nums">{run.runDate}</span>
+								<span class="flex items-center gap-2 text-xs text-muted-foreground">
+									{#if run.summary}
+										{run.summary.credentials_fired} fired · {run.summary.channels_hit} channel{run
+											.summary.channels_hit === 1
+											? ''
+											: 's'}
+									{/if}
+									<Badge
+										variant={run.status === 'completed'
+											? 'secondary'
+											: run.status === 'failed'
+												? 'destructive'
+												: 'outline'}>{run.status}</Badge
+									>
+								</span>
+							</div>
+							{#each run.summary?.errors ?? [] as err, i (i)}
+								<p class="text-xs break-words text-destructive">{err}</p>
+							{/each}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</CardContent>
+	</Card>
+
+	<Card>
+		<CardHeader>
 			<CardTitle>Environment</CardTitle>
 			<CardDescription>
 				Read-only status of the Worker bindings and secrets Vigiltra depends on.
@@ -162,7 +206,7 @@
 					<li class="flex items-center justify-between gap-2 text-sm">
 						<div>
 							<div class="font-medium">{row.label}</div>
-							<div class="text-muted-foreground text-xs">{row.hint}</div>
+							<div class="text-xs text-muted-foreground">{row.hint}</div>
 						</div>
 						{#if row.ok}
 							<Badge variant="secondary" class="gap-1">

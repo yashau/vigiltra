@@ -9,14 +9,12 @@ import {
 	notificationRuns,
 	thresholdTemplates,
 	type Credential,
-	type EmailChannelConfig,
 	type NotificationChannel,
-	type TelegramChannelConfig,
 	type ThresholdSchedule
 } from '../db/schema';
-import { sendEmailMessage, type EmailEnv } from './email';
+import { escapeHtml, sendToChannel } from './dispatch';
+import type { EmailEnv } from './email';
 import { daysUntilExpiry, shouldFireToday } from './schedule';
-import { sendTelegramMessage } from './telegram';
 
 export type DigestEnv = EmailEnv;
 
@@ -36,6 +34,15 @@ type AppContext = {
 	channelIds: string[];
 };
 
+export type DigestResult = {
+	firedCredentials: number;
+	/** Credentials that matched a threshold today but had no channel to go to. */
+	unroutedCredentials: number;
+	channelsHit: number;
+	errors: string[];
+	skipped: boolean;
+};
+
 export function runDateUtc(now: Date = new Date()): string {
 	return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
 		.toISOString()
@@ -46,7 +53,7 @@ export async function runDigest(
 	db: Db,
 	env: DigestEnv,
 	now: Date = new Date()
-): Promise<{ firedCredentials: number; channelsHit: number; errors: string[]; skipped: boolean }> {
+): Promise<DigestResult> {
 	const runDate = runDateUtc(now);
 
 	const [existing] = await db
@@ -56,7 +63,13 @@ export async function runDigest(
 		.limit(1);
 
 	if (existing?.status === 'completed') {
-		return { firedCredentials: 0, channelsHit: 0, errors: [], skipped: true };
+		return {
+			firedCredentials: 0,
+			unroutedCredentials: 0,
+			channelsHit: 0,
+			errors: [],
+			skipped: true
+		};
 	}
 
 	await db
@@ -102,10 +115,7 @@ export async function runDigest(
 		const allCreds =
 			monitoredIds.length === 0
 				? []
-				: await db
-						.select()
-						.from(credentials)
-						.where(inArray(credentials.appObjectId, monitoredIds));
+				: await db.select().from(credentials).where(inArray(credentials.appObjectId, monitoredIds));
 
 		const credsByApp = new Map<string, Credential[]>();
 		for (const c of allCreds) {
@@ -116,15 +126,23 @@ export async function runDigest(
 
 		const byChannel = new Map<string, FiringCredential[]>();
 		let totalFired = 0;
+		const unroutedApps = new Set<string>();
+		let unrouted = 0;
 
 		for (const ctx of appCtx) {
 			if (!ctx.monitoringEnabled) continue;
-			if (ctx.channelIds.length === 0) continue;
 			const creds = credsByApp.get(ctx.objectId) ?? [];
 			for (const cred of creds) {
 				if (cred.superseded) continue;
 				if (!shouldFireToday(cred.endDateTime, ctx.template, now)) continue;
 				totalFired++;
+				if (ctx.channelIds.length === 0) {
+					// Matched a threshold but has nowhere to go. Count it so the run is
+					// reported as failed instead of silently "completed".
+					unrouted++;
+					unroutedApps.add(ctx.displayName);
+					continue;
+				}
 				const firing: FiringCredential = {
 					appDisplayName: ctx.displayName,
 					appId: ctx.appId,
@@ -149,6 +167,14 @@ export async function runDigest(
 						.where(inArray(notificationChannels.id, channelIds));
 		const channelById = new Map(channelRows.map((c) => [c.id, c]));
 
+		if (unrouted > 0) {
+			const names = [...unroutedApps].slice(0, 10).join(', ');
+			const more = unroutedApps.size > 10 ? ` and ${unroutedApps.size - 10} more` : '';
+			errors.push(
+				`${unrouted} credential${unrouted === 1 ? '' : 's'} hit a threshold today but no notification channel is assigned (${names}${more}). Enable a channel under Settings → Global notification channels.`
+			);
+		}
+
 		let channelsHit = 0;
 		for (const [channelId, items] of byChannel) {
 			const channel = channelById.get(channelId);
@@ -170,11 +196,22 @@ export async function runDigest(
 			.set({
 				status: errors.length > 0 ? 'failed' : 'completed',
 				completedAt: new Date(),
-				summary: { credentials_fired: totalFired, channels_hit: channelsHit, errors }
+				summary: {
+					credentials_fired: totalFired,
+					credentials_unrouted: unrouted,
+					channels_hit: channelsHit,
+					errors
+				}
 			})
 			.where(eq(notificationRuns.runDate, runDate));
 
-		return { firedCredentials: totalFired, channelsHit, errors, skipped: false };
+		return {
+			firedCredentials: totalFired,
+			unroutedCredentials: unrouted,
+			channelsHit,
+			errors,
+			skipped: false
+		};
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		await db
@@ -195,20 +232,12 @@ async function dispatchToChannel(
 	items: FiringCredential[],
 	runDate: string
 ): Promise<void> {
-	if (channel.type === 'email') {
-		const subject = `[Vigiltra] ${items.length} credential${items.length === 1 ? '' : 's'} — ${runDate}`;
-		await sendEmailMessage(
-			env,
-			channel.config as EmailChannelConfig,
-			subject,
-			renderText(items),
-			renderHtml(items)
-		);
-	} else if (channel.type === 'telegram') {
-		await sendTelegramMessage(channel.config as TelegramChannelConfig, renderTelegram(items));
-	} else {
-		throw new Error(`Unknown channel type: ${channel.type}`);
-	}
+	await sendToChannel(env, channel, {
+		subject: `[Vigiltra] ${items.length} credential${items.length === 1 ? '' : 's'} — ${runDate}`,
+		text: renderText(items),
+		html: renderHtml(items),
+		telegram: renderTelegram(items)
+	});
 }
 
 function formatDays(days: number): string {
@@ -257,13 +286,4 @@ function renderTelegram(items: FiringCredential[]): string {
 		)}" ${formatDays(it.daysUntil)}`;
 	});
 	return [header, '', ...lines].join('\n');
-}
-
-function escapeHtml(s: string): string {
-	return s
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(/"/g, '&quot;')
-		.replace(/'/g, '&#39;');
 }

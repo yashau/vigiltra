@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button';
+	import { refreshAll } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Dialog,
 		DialogContent,
@@ -10,17 +10,17 @@
 		DialogHeader,
 		DialogTitle,
 		DialogTrigger
-	} from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Switch } from '$lib/components/ui/switch';
-	import type { ThresholdTemplate } from '$lib/server/db/schema';
+	} from '#lib/components/ui/dialog/index.ts';
+	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import type { ThresholdTemplate } from '#lib/server/db/schema.ts';
 	import type { Snippet } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
 	type Props = {
 		template?: ThresholdTemplate;
-		trigger: Snippet;
+		trigger: Snippet<[Record<string, unknown>]>;
 	};
 
 	let { template, trigger }: Props = $props();
@@ -42,29 +42,32 @@
 
 <Dialog bind:open>
 	<DialogTrigger>
-		{@render trigger()}
+		{#snippet child({ props })}
+			{@render trigger(props)}
+		{/snippet}
 	</DialogTrigger>
 	<DialogContent>
 		<DialogHeader>
 			<DialogTitle>{isEdit ? 'Edit template' : 'New template'}</DialogTitle>
 			<DialogDescription>
-				A template fires a notification on specific days before expiry. “Fires” is a
-				comma-separated list of day counts (e.g. 30 = D-30).
+				A template fires a notification on specific days before expiry. “Fires” is a comma-separated
+				list of day counts (e.g. 30 = D-30).
 			</DialogDescription>
 		</DialogHeader>
 
 		<form
 			method="POST"
 			action={isEdit ? '?/update' : '?/create'}
-			use:enhance={() => async ({ result }) => {
-				if (result.type === 'success') {
-					toast.success(isEdit ? 'Template updated' : 'Template created');
-					open = false;
-					await invalidateAll();
-				} else if (result.type === 'failure') {
-					toast.error(String(result.data?.error ?? 'Save failed'));
-				}
-			}}
+			use:enhance={() =>
+				async ({ result }) => {
+					if (result.type === 'success') {
+						toast.success(isEdit ? 'Template updated' : 'Template created');
+						open = false;
+						await refreshAll();
+					} else if (result.type === 'failure') {
+						toast.error(String(result.data?.error ?? 'Save failed'));
+					}
+				}}
 			class="flex flex-col gap-4"
 		>
 			{#if isEdit}
@@ -86,7 +89,7 @@
 					placeholder="30, 14, 7, 6, 5, 4, 3, 2, 1, 0"
 					required
 				/>
-				<p class="text-muted-foreground text-xs">
+				<p class="text-xs text-muted-foreground">
 					0 fires on the day of expiry. Duplicates are deduped; non-negative integers only.
 				</p>
 			</div>
@@ -94,7 +97,7 @@
 			<div class="flex items-center justify-between gap-2 rounded-md border p-3">
 				<div>
 					<Label for="template-past" class="text-sm font-medium">Keep notifying past expiry</Label>
-					<p class="text-muted-foreground text-xs">
+					<p class="text-xs text-muted-foreground">
 						Daily digest until the credential is rotated or monitoring is disabled.
 					</p>
 				</div>

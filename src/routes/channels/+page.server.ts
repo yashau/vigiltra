@@ -8,9 +8,11 @@ import {
 	type ChannelConfig,
 	type EmailChannelConfig,
 	type TelegramChannelConfig
-} from '$lib/server/db/schema';
-import { sendEmailMessage } from '$lib/server/notifications/email';
-import { sendTelegramMessage } from '$lib/server/notifications/telegram';
+} from '#lib/server/db/schema.ts';
+import { sendEmailMessage } from '#lib/server/notifications/email.ts';
+import { sendTelegramMessage } from '#lib/server/notifications/telegram.ts';
+import { env } from 'cloudflare:workers';
+import { field } from '#lib/server/form.ts';
 import type { PageServerLoad } from './$types';
 
 const TELEGRAM_TOKEN_RE = /^\d+:[A-Za-z0-9_-]+$/;
@@ -25,21 +27,27 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 type ParsedChannel =
 	| { name: string; type: 'email'; config: ChannelConfig }
-	| { name: string; type: 'telegram'; botTokenProvided: boolean; chat_id: number; bot_token: string };
+	| {
+			name: string;
+			type: 'telegram';
+			botTokenProvided: boolean;
+			chat_id: number;
+			bot_token: string;
+	  };
 
 function parseChannel(form: FormData): ParsedChannel | { error: string } {
-	const name = String(form.get('name') ?? '').trim();
-	const type = String(form.get('type') ?? '') as 'email' | 'telegram';
+	const name = field(form, 'name').trim();
+	const type = field(form, 'type') as 'email' | 'telegram';
 	if (!name) return { error: 'Name is required' };
 	if (type === 'email') {
-		const to = String(form.get('to') ?? '').trim();
-		const from = String(form.get('from') ?? '').trim();
+		const to = field(form, 'to').trim();
+		const from = field(form, 'from').trim();
 		if (!to || !to.includes('@')) return { error: 'Invalid "to" email' };
 		if (!from || !from.includes('@')) return { error: 'Invalid "from" email' };
 		return { name, type, config: { from, to } };
 	}
 	if (type === 'telegram') {
-		const bot_token = String(form.get('bot_token') ?? '').trim();
+		const bot_token = field(form, 'bot_token').trim();
 		const chat_id = Number(form.get('chat_id'));
 		if (!Number.isFinite(chat_id) || !Number.isInteger(chat_id)) {
 			return { error: 'chat_id must be an integer' };
@@ -73,7 +81,7 @@ export const actions: Actions = {
 
 	update: async ({ request, locals }) => {
 		const form = await request.formData();
-		const id = String(form.get('id') ?? '');
+		const id = field(form, 'id');
 		const parsed = parseChannel(form);
 		if (!id) return fail(400, { error: 'Missing channel id' });
 		if ('error' in parsed) return fail(400, { error: parsed.error });
@@ -105,9 +113,9 @@ export const actions: Actions = {
 		return { success: true };
 	},
 
-	test: async ({ request, locals, platform }) => {
+	test: async ({ request, locals }) => {
 		const form = await request.formData();
-		const id = String(form.get('id') ?? '');
+		const id = field(form, 'id');
 		if (!id) return fail(400, { error: 'Missing channel id' });
 
 		const [channel] = await locals.db
@@ -123,7 +131,7 @@ export const actions: Actions = {
 				const text = `This is a Vigiltra test message sent at ${timestamp}.\n\nIf you received this, the channel is wired up correctly.`;
 				const html = `<p>This is a <strong>Vigiltra</strong> test message sent at <code>${timestamp}</code>.</p><p>If you received this, the channel is wired up correctly.</p>`;
 				await sendEmailMessage(
-					{ SEND_EMAIL: platform?.env.SEND_EMAIL },
+					{ SEND_EMAIL: env.SEND_EMAIL },
 					channel.config as EmailChannelConfig,
 					'[Vigiltra] Test message',
 					text,
@@ -133,7 +141,7 @@ export const actions: Actions = {
 				const text = `<b>Vigiltra</b> — test message (${timestamp}).\n\nIf you received this, the channel is wired up correctly.`;
 				await sendTelegramMessage(channel.config as TelegramChannelConfig, text);
 			} else {
-				return fail(400, { error: `Unknown channel type: ${channel.type}` });
+				return fail(400, { error: `Unknown channel type: ${String(channel.type)}` });
 			}
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
@@ -145,7 +153,7 @@ export const actions: Actions = {
 
 	delete: async ({ request, locals }) => {
 		const form = await request.formData();
-		const id = String(form.get('id') ?? '');
+		const id = field(form, 'id');
 		if (!id) return fail(400, { error: 'Missing channel id' });
 
 		await locals.db.delete(notificationChannels).where(eq(notificationChannels.id, id));

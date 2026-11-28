@@ -1,10 +1,7 @@
 import { fail, type Actions } from '@sveltejs/kit';
 import { asc, eq } from 'drizzle-orm';
-import {
-	globalConfig,
-	thresholdTemplates,
-	type ThresholdSchedule
-} from '$lib/server/db/schema';
+import { globalConfig, thresholdTemplates, type ThresholdSchedule } from '#lib/server/db/schema.ts';
+import { field } from '#lib/server/form.ts';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -21,8 +18,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 function parseSchedule(
 	form: FormData
 ): { name: string; schedule: ThresholdSchedule } | { error: string } {
-	const name = String(form.get('name') ?? '').trim();
-	const rawFires = String(form.get('fires') ?? '').trim();
+	const name = field(form, 'name').trim();
+	const rawFires = field(form, 'fires').trim();
 	const notifyPastExpiry = form.get('notify_past_expiry') === 'true';
 	if (!name) return { error: 'Name is required' };
 	if (!rawFires) return { error: 'Fires list is required' };
@@ -59,7 +56,7 @@ export const actions: Actions = {
 
 	update: async ({ request, locals }) => {
 		const form = await request.formData();
-		const id = String(form.get('id') ?? '');
+		const id = field(form, 'id');
 		const parsed = parseSchedule(form);
 		if (!id) return fail(400, { error: 'Missing template id' });
 		if ('error' in parsed) return fail(400, { error: parsed.error });
@@ -81,7 +78,7 @@ export const actions: Actions = {
 
 	delete: async ({ request, locals }) => {
 		const form = await request.formData();
-		const id = String(form.get('id') ?? '');
+		const id = field(form, 'id');
 		if (!id) return fail(400, { error: 'Missing template id' });
 
 		const [existing] = await locals.db

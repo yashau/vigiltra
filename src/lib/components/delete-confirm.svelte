@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button';
+	import { refreshAll } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Dialog,
 		DialogContent,
@@ -10,7 +10,7 @@
 		DialogHeader,
 		DialogTitle,
 		DialogTrigger
-	} from '$lib/components/ui/dialog';
+	} from '#lib/components/ui/dialog/index.ts';
 	import type { Snippet } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
@@ -19,7 +19,7 @@
 		title: string;
 		description: string;
 		successMessage: string;
-		trigger: Snippet;
+		trigger: Snippet<[Record<string, unknown>]>;
 		hiddenFields?: Record<string, string>;
 	};
 
@@ -30,7 +30,9 @@
 
 <Dialog bind:open>
 	<DialogTrigger>
-		{@render trigger()}
+		{#snippet child({ props })}
+			{@render trigger(props)}
+		{/snippet}
 	</DialogTrigger>
 	<DialogContent>
 		<DialogHeader>
@@ -40,17 +42,18 @@
 		<form
 			method="POST"
 			{action}
-			use:enhance={() => async ({ result }) => {
-				if (result.type === 'success') {
-					toast.success(successMessage);
-					open = false;
-					await invalidateAll();
-				} else if (result.type === 'failure') {
-					toast.error(String(result.data?.error ?? 'Delete failed'));
-				} else {
-					toast.error('Delete failed');
-				}
-			}}
+			use:enhance={() =>
+				async ({ result }) => {
+					if (result.type === 'success') {
+						toast.success(successMessage);
+						open = false;
+						await refreshAll();
+					} else if (result.type === 'failure') {
+						toast.error(String(result.data?.error ?? 'Delete failed'));
+					} else {
+						toast.error('Delete failed');
+					}
+				}}
 		>
 			{#each Object.entries(hiddenFields) as [k, v] (k)}
 				<input type="hidden" name={k} value={v} />

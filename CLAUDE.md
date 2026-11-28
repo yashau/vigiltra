@@ -1,20 +1,21 @@
 # Vigiltra — project guide for Claude
 
-Single-tenant Microsoft Entra credential-expiry monitor. SvelteKit + Svelte 5 + Cloudflare Workers + D1 + Drizzle. See [README.md](README.md) for setup/deploy; this file is repo-level guidance for code changes.
+Single-tenant Microsoft Entra credential-expiry monitor. SvelteKit 3 + Svelte 5 + Cloudflare Workers + D1 + Drizzle, built with Vite+ (`vp`). Node and pnpm versions come from [mise.toml](mise.toml). See [README.md](README.md) for setup/deploy; this file is repo-level guidance for code changes.
 
 ## Commands
 
 - `pnpm dev` — local dev server (Cloudflare Access is bypassed, uses synthetic Dev User)
-- `pnpm check` — wrangler types + svelte-check. Run after any schema or route change.
+- `pnpm check` — wrangler types + svelte-check + `vp check` (Oxfmt + Oxlint). Run after any schema or route change. svelte-check is the type checker; `vp`'s own type check is off because it misreads `.svelte` exports.
 - `pnpm run deploy` — build and push to Cloudflare. `pnpm deploy` alone hits pnpm's built-in command; always use `pnpm run deploy`.
 - `pnpm db:generate` — regenerate SQL migration from `schema.ts`
 - `pnpm db:migrate:remote` / `--local` — apply migrations
+- `pnpm preview` — build and run the Worker in workerd; trigger the cron with `curl "http://localhost:4173/cdn-cgi/handler/scheduled?cron=0+9+*+*+*"`
 
 ## Repo layout
 
 - [src/hooks.server.ts](src/hooks.server.ts) — Access JWT verification, DB binding, bootstrap
 - [src/routes/](src/routes/) — SvelteKit pages (`+page.svelte` + `+page.server.ts`) for apps list, channels, templates, settings
-- [src/routes/__cron/+server.ts](src/routes/__cron/+server.ts) — daily digest endpoint (secret-gated)
+- [src/routes/\_\_cron/+server.ts](src/routes/__cron/+server.ts) — daily digest endpoint (secret-gated)
 - [src/lib/server/db/schema.ts](src/lib/server/db/schema.ts) — Drizzle schema; source of truth for all tables
 - [src/lib/server/graph/](src/lib/server/graph/) — Graph client, token, refresh pipeline
 - [src/lib/server/notifications/](src/lib/server/notifications/) — digest runner, schedule logic, email + telegram dispatch
@@ -37,9 +38,14 @@ Single-tenant Microsoft Entra credential-expiry monitor. SvelteKit + Svelte 5 + 
 - **Preferred SAML signing cert** is matched against `keyCredentials[].keyId` OR `customKeyIdentifier` (base64 of the thumbprint bytes → hex). See `isPreferredSamlCert` in [+page.svelte](src/routes/+page.svelte).
 - **Superseded credentials** are computed at refresh time per app: within each kind, any credential with an `endDateTime` earlier than the latest same-kind sibling is marked `superseded = true`. The digest skips them and the UI strikes them through. Don't re-introduce notifications for superseded rows.
 - **Credential PK** is `(appObjectId, keyId)`. Microsoft Graph doesn't guarantee keyId uniqueness across `passwordCredentials` and `keyCredentials` on the same object — [refresh.ts](src/lib/server/graph/refresh.ts) dedups per app before insert.
-- **Refresh atomicity**: `delete credentials → delete apps → insert chunks → update refresh_status` all runs inside one `db.batch()`. Don't break this up — partial state would show stale rows.
+- **Refresh atomicity**: `delete credentials → delete apps → insert chunks → prune orphaned overrides → update refresh_status` all runs inside one `db.batch()`. Don't break this up — partial state would show stale rows.
 - **Error sanitization**: `sanitizeRefreshError` in [+page.server.ts](src/routes/+page.server.ts) redacts long hex/UUID strings before they hit the browser. New error paths that surface messages to the UI should reuse it.
 - **Cloudflare Access AUD**: 64-char hex on the Access application → **Additional settings** tab → **AUD tag** chip.
+- **Bindings come from `cloudflare:workers`** (`import { env } from 'cloudflare:workers'`). adapter-cloudflare 9 removed `event.platform`.
+- **Cron entry**: the adapter only exports `fetch`. [scripts/add-scheduled.mjs](scripts/add-scheduled.mjs) runs after `vp build`, writes `.svelte-kit/cloudflare/worker/entry.js` with a `scheduled` handler and points the generated `wrangler.json` at it. The cron POST must carry a `Content-Type` — SvelteKit 3 rejects body-less POSTs without one as cross-site form submissions (403).
+- **`/__cron` fails loudly**: any refresh error, unrouted credential or channel error sends a system alert ([alerts.ts](src/lib/server/notifications/alerts.ts)) and returns 500 so the invocation is marked failed. Don't make it swallow errors again.
+- **`app_reg_overrides` has no FK to `app_registrations`** on purpose: refresh deletes and re-inserts every app, and a cascading FK wiped all overrides daily. Orphaned overrides are pruned inside the refresh batch.
+- **TypeScript stays on 6.x** until SvelteKit and svelte-check support TS 7.
 
 ## Bootstrap
 

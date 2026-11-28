@@ -1,27 +1,30 @@
 import { fail, type Actions } from '@sveltejs/kit';
-import { asc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import {
 	globalConfig,
 	notificationChannels,
+	notificationRuns,
 	thresholdTemplates,
 	toPublicChannel
-} from '$lib/server/db/schema';
+} from '#lib/server/db/schema.ts';
+import { env } from 'cloudflare:workers';
+import { field } from '#lib/server/form.ts';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, platform }) => {
-	const [templates, channelRows, [config]] = await Promise.all([
+export const load: PageServerLoad = async ({ locals }) => {
+	const [templates, channelRows, [config], runs] = await Promise.all([
 		locals.db.select().from(thresholdTemplates).orderBy(asc(thresholdTemplates.name)),
 		locals.db.select().from(notificationChannels).orderBy(asc(notificationChannels.name)),
-		locals.db.select().from(globalConfig).where(eq(globalConfig.id, 1)).limit(1)
+		locals.db.select().from(globalConfig).where(eq(globalConfig.id, 1)).limit(1),
+		locals.db.select().from(notificationRuns).orderBy(desc(notificationRuns.runDate)).limit(14)
 	]);
 	const channels = channelRows.map(toPublicChannel);
 
-	const env = platform?.env;
 	const diagnostics = {
-		graph: !!(env?.GRAPH_TENANT_ID && env?.GRAPH_CLIENT_ID && env?.GRAPH_CLIENT_SECRET),
-		access: !!(env?.ACCESS_AUD && env?.ACCESS_TEAM_DOMAIN),
-		cron: !!env?.CRON_SECRET,
-		email: !!env?.SEND_EMAIL
+		graph: !!(env.GRAPH_TENANT_ID && env.GRAPH_CLIENT_ID && env.GRAPH_CLIENT_SECRET),
+		access: !!(env.ACCESS_AUD && env.ACCESS_TEAM_DOMAIN),
+		cron: !!env.CRON_SECRET,
+		email: !!env.SEND_EMAIL
 	};
 
 	return {
@@ -29,6 +32,7 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		channels,
 		defaultTemplateId: config?.defaultTemplateId ?? null,
 		globalChannelIds: config?.globalChannelIds ?? [],
+		runs,
 		diagnostics
 	};
 };
@@ -36,8 +40,10 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 export const actions: Actions = {
 	updateDefaults: async ({ request, locals }) => {
 		const form = await request.formData();
-		const defaultTemplateId = String(form.get('defaultTemplateId') ?? '');
-		const channelIds = form.getAll('globalChannelIds').map((v) => String(v));
+		const defaultTemplateId = field(form, 'defaultTemplateId');
+		const channelIds = form
+			.getAll('globalChannelIds')
+			.filter((v): v is string => typeof v === 'string');
 
 		if (!defaultTemplateId) return fail(400, { error: 'Default template is required' });
 

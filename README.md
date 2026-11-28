@@ -13,23 +13,24 @@ Runs as a SvelteKit app on a Cloudflare Worker. No servers to patch, no cron box
 
 ## Architecture
 
-| Layer              | Tech                                                 |
-| ------------------ | ---------------------------------------------------- |
-| Runtime            | Cloudflare Workers (paid plan required for D1 + cron) |
-| Framework          | SvelteKit 2 + Svelte 5 (runes) + `@sveltejs/adapter-cloudflare` |
-| Database           | Cloudflare D1 (SQLite) via Drizzle ORM              |
-| Auth               | Cloudflare Access (Entra IdP) — JWT verified per request |
-| Email              | Cloudflare Email Workers (`send_email` binding)      |
-| Telegram           | Bot HTTP API                                          |
-| Graph auth         | Client-credentials flow (separate Entra app with `Application.Read.All`) |
-| Cron               | Workers Cron Triggers → `/__cron` endpoint           |
+| Layer      | Tech                                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| Runtime    | Cloudflare Workers (paid plan required for D1 + cron)                                                               |
+| Framework  | SvelteKit 3 + Svelte 5 (runes) + `@sveltejs/adapter-cloudflare` 9                                                   |
+| Database   | Cloudflare D1 (SQLite) via Drizzle ORM                                                                              |
+| Auth       | Cloudflare Access (Entra IdP) — JWT verified per request                                                            |
+| Email      | Cloudflare Email Workers (`send_email` binding)                                                                     |
+| Telegram   | Bot HTTP API                                                                                                        |
+| Graph auth | Client-credentials flow (separate Entra app with `Application.Read.All`)                                            |
+| Cron       | Workers Cron Triggers → `/__cron` endpoint                                                                          |
+| Toolchain  | [mise](https://mise.jdx.dev) (Node 26, pnpm 12) + [Vite+](https://viteplus.dev) (`vp`: Vite, Vitest, Oxlint, Oxfmt) |
 
 ## Prerequisites
 
 - Cloudflare account on the **Workers Paid** plan (D1 + cron triggers)
 - A custom domain in Cloudflare (for Access to work; `*.workers.dev` URLs can't be protected by Access)
 - A Microsoft Entra tenant where you can create app registrations and grant admin consent
-- `pnpm` ≥ 9 and Node ≥ 20 locally
+- [mise](https://mise.jdx.dev): `mise install` provides the pinned Node 26 and pnpm from [mise.toml](mise.toml)
 
 ## Setup
 
@@ -38,6 +39,7 @@ Runs as a SvelteKit app on a Cloudflare Worker. No servers to patch, no cron box
 ```sh
 git clone <this repo>
 cd vigiltra
+mise install
 pnpm install
 ```
 
@@ -57,31 +59,29 @@ Copy the returned `database_id` — you'll need it in `wrangler.jsonc`.
 
 ```jsonc
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "vigiltra",
-  "account_id": "<YOUR_CLOUDFLARE_ACCOUNT_ID>",
-  "compatibility_date": "2026-04-20",
-  "compatibility_flags": ["nodejs_als"],
-  "main": ".svelte-kit/cloudflare/_worker.js",
-  "assets": {
-    "binding": "ASSETS",
-    "directory": ".svelte-kit/cloudflare"
-  },
-  "workers_dev": false,
-  "preview_urls": false,
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "vigiltra-db",
-      "database_id": "<FROM_STEP_2>",
-      "migrations_dir": "./drizzle"
-    }
-  ],
-  "send_email": [{ "name": "SEND_EMAIL" }],
-  "triggers": {
-    // Daily at 09:00 UTC — refresh Graph cache, then send notification digest
-    "crons": ["0 9 * * *"]
-  }
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "vigiltra",
+	"account_id": "<YOUR_CLOUDFLARE_ACCOUNT_ID>",
+	"compatibility_date": "2026-04-20",
+	"compatibility_flags": ["nodejs_als"],
+	// No "main" or "assets.directory": the adapter generates the Worker config at build
+	// time and `pnpm build` adds the cron entry (scripts/add-scheduled.mjs).
+	"assets": { "binding": "ASSETS" },
+	"workers_dev": false,
+	"preview_urls": false,
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "vigiltra-db",
+			"database_id": "<FROM_STEP_2>",
+			"migrations_dir": "./drizzle"
+		}
+	],
+	"send_email": [{ "name": "SEND_EMAIL" }],
+	"triggers": {
+		// Daily at 09:00 UTC — refresh Graph cache, then send notification digest
+		"crons": ["0 9 * * *"]
+	}
 }
 ```
 
@@ -164,7 +164,7 @@ The 64-character hex "Application Audience" tag. Cloudflare Access signs a JWT w
 
 **Where to find it:** Cloudflare dashboard → **Zero Trust** → **Access** → **Applications** → click **Manage** (or **Configure**) on your Vigiltra app → switch to the **Additional settings** tab → click the **AUD tag** chip in the row of setting chips. Copy the **Token** value — a 64-character hex string under "Application Audience (AUD) Tag".
 
-> Note: the AUD tag is *not* the same as the OIDC application ID shown in Entra. It lives only inside Cloudflare.
+> Note: the AUD tag is _not_ the same as the OIDC application ID shown in Entra. It lives only inside Cloudflare.
 
 ```sh
 pnpm wrangler secret put ACCESS_AUD
@@ -228,30 +228,38 @@ Then visit your Access-protected URL and click **Refresh now** to populate the c
 
 In dev mode, `hooks.server.ts` bypasses Cloudflare Access and injects a synthetic `Dev User`.
 
+To exercise the daily job against the built Worker, run `pnpm preview` and trigger it with
+`curl "http://localhost:4173/cdn-cgi/handler/scheduled?cron=0+9+*+*+*"`. (The adapter's Worker is
+unbundled, so wrangler's older `/__scheduled` route is not available.)
+
 ## Commands
 
-| Command                       | What it does                                       |
-| ----------------------------- | -------------------------------------------------- |
-| `pnpm dev`                    | Vite dev server with HMR                           |
-| `pnpm build`                  | Build and wrap the Worker entrypoint               |
-| `pnpm run deploy`             | Build + deploy to Cloudflare                       |
-| `pnpm check`                  | Type-check (wrangler types + svelte-check)         |
-| `pnpm lint`                   | Prettier + ESLint                                  |
-| `pnpm format`                 | Prettier --write                                   |
-| `pnpm test`                   | Vitest unit tests                                  |
-| `pnpm db:generate`            | Regenerate SQL migration from `schema.ts`          |
-| `pnpm db:migrate:local`       | Apply migrations to local D1                       |
-| `pnpm db:migrate:remote`      | Apply migrations to remote D1                      |
-| `pnpm db:studio`              | Open Drizzle Studio                                |
+| Command                  | What it does                               |
+| ------------------------ | ------------------------------------------ |
+| `pnpm dev`               | Vite+ dev server with HMR                  |
+| `pnpm build`             | Build and add the cron `scheduled` entry   |
+| `pnpm run deploy`        | Build + deploy to Cloudflare               |
+| `pnpm preview`           | Build + run the Worker locally in workerd  |
+| `pnpm check`             | wrangler types + svelte-check + `vp check` |
+| `pnpm lint`              | `vp check` (Oxfmt + Oxlint)                |
+| `pnpm format`            | `vp fmt` (Oxfmt)                           |
+| `pnpm test`              | Vitest via `vp test`                       |
+| `pnpm db:generate`       | Regenerate SQL migration from `schema.ts`  |
+| `pnpm db:migrate:local`  | Apply migrations to local D1               |
+| `pnpm db:migrate:remote` | Apply migrations to remote D1              |
+| `pnpm db:studio`         | Open Drizzle Studio                        |
 
 ## How it works
 
 ### Daily cron
 
-At 09:00 UTC the scheduled handler POSTs to `/__cron` with the `x-cron-secret` header. The endpoint:
+At 09:00 UTC the `scheduled` handler (added to the adapter's Worker by [scripts/add-scheduled.mjs](scripts/add-scheduled.mjs)) POSTs to `/__cron` with the `x-cron-secret` header. The endpoint:
 
-1. Calls `refreshGraphCache` — pulls `/applications` and `/servicePrincipals` (SAML-filtered) in parallel, merges them by `appId`, computes `superseded` flags per app, and replaces the cache in a single D1 `batch()` transaction.
+1. Calls `refreshGraphCache` — pulls `/applications` and `/servicePrincipals` (SAML-filtered) in parallel, merges them by `appId`, computes `superseded` flags per app, and replaces the cache in a single D1 `batch()` transaction. Apps deleted in Entra drop out here, along with their per-app overrides.
 2. Calls `runDigest` — loads each monitored app's threshold schedule and notification channels, and sends one combined message per channel.
+3. If anything went wrong — the Graph refresh failed, a credential hit a threshold but had no channel to go to, or a channel failed to send — it sends a **⚠ daily run needs attention** alert to the global channels (or to every channel if none is global) and responds `500`, so the cron invocation shows as failed in the Cloudflare dashboard.
+
+The last 14 runs, with their errors, are listed under **Settings → Recent daily runs**. Every page shows a red banner while no notification channel is assigned.
 
 ### Threshold templates
 
@@ -280,16 +288,16 @@ This prevents noisy repeat notifications for apps like 3CX that don't delete old
 
 Defined in [src/lib/server/db/schema.ts](src/lib/server/db/schema.ts). Migrations live in [drizzle/](drizzle/).
 
-| Table                    | Purpose                                              |
-| ------------------------ | ---------------------------------------------------- |
-| `app_registrations`      | Graph cache: one row per app (merged across `/applications` and SAML SPs) |
-| `credentials`            | Graph cache: secrets + certs, composite PK `(app_object_id, key_id)` |
-| `app_reg_overrides`      | Per-app template/channel overrides, monitoring toggle |
-| `threshold_templates`    | Notification schedules (built-in + user-created)     |
-| `notification_channels`  | Email / Telegram configs                             |
-| `global_config`          | Singleton row (id = 1): default template + global channels |
-| `notification_runs`      | Per-day digest run log (idempotency + summary)       |
-| `refresh_status`         | Singleton row (id = 1): last-refresh metadata        |
+| Table                   | Purpose                                                                   |
+| ----------------------- | ------------------------------------------------------------------------- |
+| `app_registrations`     | Graph cache: one row per app (merged across `/applications` and SAML SPs) |
+| `credentials`           | Graph cache: secrets + certs, composite PK `(app_object_id, key_id)`      |
+| `app_reg_overrides`     | Per-app template/channel overrides, monitoring toggle                     |
+| `threshold_templates`   | Notification schedules (built-in + user-created)                          |
+| `notification_channels` | Email / Telegram configs                                                  |
+| `global_config`         | Singleton row (id = 1): default template + global channels                |
+| `notification_runs`     | Per-day digest run log (idempotency + summary)                            |
+| `refresh_status`        | Singleton row (id = 1): last-refresh metadata                             |
 
 ## Security
 
@@ -302,3 +310,5 @@ Defined in [src/lib/server/db/schema.ts](src/lib/server/db/schema.ts). Migration
 
 - **`500 Cloudflare Access is not configured`** — the `ACCESS_AUD` or `ACCESS_TEAM_DOMAIN` secret is missing in production.
 - **Refresh says "failed" with a Graph 403** — the Graph reader app is missing `Application.Read.All` admin consent.
+- **Refresh fails with `AADSTS7000215` / `invalid_client`** — the Graph reader's client secret expired or is wrong. Create a new one and `pnpm wrangler secret put GRAPH_CLIENT_SECRET`.
+- **No digest emails** — check the banner and **Settings → Recent daily runs**. A credential only fires on the exact days in its template (default: 30, 14, 7…0 days before expiry, then daily once expired), so a quiet tenant sends nothing. Use **Send test** on the Channels page to confirm delivery; Cloudflare Email Routing only delivers to verified destination addresses.

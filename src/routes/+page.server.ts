@@ -10,8 +10,10 @@ import {
 	toPublicChannel,
 	type Credential,
 	type PublicNotificationChannel
-} from '$lib/server/db/schema';
-import { refreshGraphCache } from '$lib/server/graph/refresh';
+} from '#lib/server/db/schema.ts';
+import { refreshGraphCache } from '#lib/server/graph/refresh.ts';
+import { env } from 'cloudflare:workers';
+import { field } from '#lib/server/form.ts';
 import type { PageServerLoad } from './$types';
 
 const REFRESH_MIN_INTERVAL_MS = 60_000;
@@ -40,11 +42,7 @@ export type AppRow = {
 export const load: PageServerLoad = async ({ locals }) => {
 	const { db } = locals;
 
-	const [status] = await db
-		.select()
-		.from(refreshStatus)
-		.where(eq(refreshStatus.id, 1))
-		.limit(1);
+	const [status] = await db.select().from(refreshStatus).where(eq(refreshStatus.id, 1)).limit(1);
 
 	const apps = await db
 		.select({
@@ -75,9 +73,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 	const rows: AppRow[] = apps.map((a) => {
 		const creds = (credsByApp.get(a.objectId) ?? []).sort((x, y) => {
 			if (x.superseded !== y.superseded) return x.superseded ? 1 : -1;
-			return (
-				(x.endDateTime?.getTime() ?? Infinity) - (y.endDateTime?.getTime() ?? Infinity)
-			);
+			return (x.endDateTime?.getTime() ?? Infinity) - (y.endDateTime?.getTime() ?? Infinity);
 		});
 		const activeCreds = creds.filter((c) => !c.superseded);
 		const soonestExpiry = activeCreds.length > 0 ? activeCreds[0].endDateTime : null;
@@ -123,9 +119,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 };
 
 export const actions: Actions = {
-	refresh: async ({ locals, platform }) => {
-		const env = platform?.env;
-		if (!env?.GRAPH_TENANT_ID || !env?.GRAPH_CLIENT_ID || !env?.GRAPH_CLIENT_SECRET) {
+	refresh: async ({ locals }) => {
+		if (!env.GRAPH_TENANT_ID || !env.GRAPH_CLIENT_ID || !env.GRAPH_CLIENT_SECRET) {
 			throw error(500, 'Graph credentials are not configured');
 		}
 		const [status] = await locals.db
@@ -160,8 +155,8 @@ export const actions: Actions = {
 
 	toggleMonitoring: async ({ request, locals }) => {
 		const form = await request.formData();
-		const objectId = String(form.get('objectId') ?? '');
-		const appId = String(form.get('appId') ?? '');
+		const objectId = field(form, 'objectId');
+		const appId = field(form, 'appId');
 		const enabled = form.get('enabled') === 'true';
 		if (!objectId || !appId) return fail(400, { error: 'Missing objectId/appId' });
 
@@ -184,9 +179,9 @@ export const actions: Actions = {
 
 	saveOverride: async ({ request, locals }) => {
 		const form = await request.formData();
-		const objectId = String(form.get('objectId') ?? '');
-		const appId = String(form.get('appId') ?? '');
-		const rawTemplateId = String(form.get('templateId') ?? '');
+		const objectId = field(form, 'objectId');
+		const appId = field(form, 'appId');
+		const rawTemplateId = field(form, 'templateId');
 		const useCustomChannels = form.get('useCustomChannels') === 'true';
 		const channelIds = form.getAll('channelIds').map((v) => String(v));
 

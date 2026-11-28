@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button';
+	import { refreshAll } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.ts';
 	import {
 		Dialog,
 		DialogContent,
@@ -10,26 +10,26 @@
 		DialogHeader,
 		DialogTitle,
 		DialogTrigger
-	} from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
+	} from '#lib/components/ui/dialog/index.ts';
+	import { Input } from '#lib/components/ui/input/index.ts';
+	import { Label } from '#lib/components/ui/label/index.ts';
 	import {
 		Select,
 		SelectContent,
 		SelectItem,
 		SelectTrigger
-	} from '$lib/components/ui/select';
+	} from '#lib/components/ui/select/index.ts';
 	import type {
 		PublicEmailChannelConfig,
 		PublicNotificationChannel,
 		PublicTelegramChannelConfig
-	} from '$lib/server/db/schema';
+	} from '#lib/server/db/schema.ts';
 	import type { Snippet } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
 	type Props = {
 		channel?: PublicNotificationChannel;
-		trigger: Snippet;
+		trigger: Snippet<[Record<string, unknown>]>;
 	};
 	let { channel, trigger }: Props = $props();
 
@@ -68,7 +68,9 @@
 
 <Dialog bind:open>
 	<DialogTrigger>
-		{@render trigger()}
+		{#snippet child({ props })}
+			{@render trigger(props)}
+		{/snippet}
 	</DialogTrigger>
 	<DialogContent>
 		<DialogHeader>
@@ -83,15 +85,16 @@
 		<form
 			method="POST"
 			action={isEdit ? '?/update' : '?/create'}
-			use:enhance={() => async ({ result }) => {
-				if (result.type === 'success') {
-					toast.success(isEdit ? 'Channel updated' : 'Channel created');
-					open = false;
-					await invalidateAll();
-				} else if (result.type === 'failure') {
-					toast.error(String(result.data?.error ?? 'Save failed'));
-				}
-			}}
+			use:enhance={() =>
+				async ({ result }) => {
+					if (result.type === 'success') {
+						toast.success(isEdit ? 'Channel updated' : 'Channel created');
+						open = false;
+						await refreshAll();
+					} else if (result.type === 'failure') {
+						toast.error(String(result.data?.error ?? 'Save failed'));
+					}
+				}}
 			class="flex flex-col gap-4"
 		>
 			{#if isEdit}
@@ -128,7 +131,7 @@
 						placeholder="vigiltra@yourdomain.com"
 						required
 					/>
-					<p class="text-muted-foreground text-xs">
+					<p class="text-xs text-muted-foreground">
 						Must be an address on a domain verified in Cloudflare Email Sending.
 					</p>
 				</div>
@@ -156,7 +159,7 @@
 						required={!isEdit}
 					/>
 					{#if isEdit}
-						<p class="text-muted-foreground text-xs">
+						<p class="text-xs text-muted-foreground">
 							The current bot token is not shown. Leave this blank to keep it.
 						</p>
 					{/if}
@@ -173,7 +176,7 @@
 						placeholder="-1001234567890"
 						required
 					/>
-					<p class="text-muted-foreground text-xs">
+					<p class="text-xs text-muted-foreground">
 						Negative IDs are supported for groups and channels.
 					</p>
 				</div>

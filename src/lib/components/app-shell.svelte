@@ -19,8 +19,8 @@
 	}
 </script>
 
-<div class="bg-background text-foreground min-h-screen">
-	<header class="border-border bg-card sticky top-0 z-10 border-b">
+<div class="min-h-screen bg-background text-foreground">
+	<header class="sticky top-0 z-10 border-b border-border bg-card">
 		<div class="mx-auto flex h-14 max-w-7xl items-center gap-3 px-3 sm:gap-6 sm:px-4">
 			<a href="/" class="flex shrink-0 items-center gap-2 font-semibold">
 				<ShieldCheck class="size-5" />
@@ -30,7 +30,7 @@
 				{#each nav as item (item.href)}
 					<a
 						href={item.href}
-						class="hover:bg-accent hover:text-accent-foreground shrink-0 rounded-md px-3 py-1.5 transition-colors"
+						class="shrink-0 rounded-md px-3 py-1.5 transition-colors hover:bg-accent hover:text-accent-foreground"
 						class:bg-accent={isActive(item.href)}
 						class:text-accent-foreground={isActive(item.href)}
 					>

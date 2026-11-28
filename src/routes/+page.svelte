@@ -1,11 +1,11 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import MonitoringToggle from '$lib/components/monitoring-toggle.svelte';
-	import OverrideDialog from '$lib/components/override-dialog.svelte';
+	import { refreshAll } from '$app/navigation';
+	import { Badge } from '#lib/components/ui/badge/index.ts';
+	import { Button } from '#lib/components/ui/button/index.ts';
+	import { Input } from '#lib/components/ui/input/index.ts';
+	import MonitoringToggle from '#lib/components/monitoring-toggle.svelte';
+	import OverrideDialog from '#lib/components/override-dialog.svelte';
 	import {
 		Table,
 		TableBody,
@@ -13,8 +13,8 @@
 		TableHead,
 		TableHeader,
 		TableRow
-	} from '$lib/components/ui/table';
-	import { expiryBucket, formatDate, formatExpiry } from '$lib/expiry';
+	} from '#lib/components/ui/table/index.ts';
+	import { expiryBucket, formatDate, formatExpiry } from '#lib/expiry.ts';
 	import {
 		FileBadge,
 		KeyRound,
@@ -100,7 +100,7 @@
 	<header class="flex flex-wrap items-start justify-between gap-4">
 		<div>
 			<h1 class="text-2xl font-semibold tracking-tight">App registrations</h1>
-			<p class="text-muted-foreground text-sm">
+			<p class="text-sm text-muted-foreground">
 				{#if data.status?.lastRefreshCompletedAt}
 					Last refresh {formatDate(data.status.lastRefreshCompletedAt)}
 					{#if data.status.lastRefreshStatus === 'failed'}
@@ -120,7 +120,7 @@
 					refreshing = false;
 					if (result.type === 'success') {
 						toast.success('Cache refreshed');
-						await invalidateAll();
+						await refreshAll();
 					} else if (result.type === 'failure') {
 						toast.error(`Refresh failed: ${result.data?.error ?? 'unknown error'}`);
 					}
@@ -135,11 +135,7 @@
 	</header>
 
 	<div class="flex flex-wrap items-center gap-2">
-		<Input
-			placeholder="Search by name or app ID…"
-			bind:value={search}
-			class="w-full sm:max-w-xs"
-		/>
+		<Input placeholder="Search by name or app ID…" bind:value={search} class="w-full sm:max-w-xs" />
 		<div class="flex flex-wrap gap-1">
 			{#each filters as f (f.value)}
 				<Button
@@ -153,7 +149,7 @@
 		</div>
 	</div>
 
-	<div class="border-border hidden rounded-md border md:block">
+	<div class="hidden rounded-md border border-border md:block">
 		<Table class="table-fixed" containerClass="overflow-x-hidden">
 			<TableHeader>
 				<TableRow>
@@ -176,11 +172,11 @@
 									</Badge>
 								{/if}
 							</div>
-							<div class="text-muted-foreground truncate font-mono text-xs">{row.appId}</div>
+							<div class="truncate font-mono text-xs text-muted-foreground">{row.appId}</div>
 						</TableCell>
 						<TableCell class="align-top">
 							{#if row.credentials.length === 0}
-								<span class="text-muted-foreground text-sm">None</span>
+								<span class="text-sm text-muted-foreground">None</span>
 							{:else}
 								<ul class="flex flex-col gap-1.5">
 									{#each row.credentials as cred (cred.keyId)}
@@ -195,9 +191,9 @@
 												: ''}"
 										>
 											{#if cred.kind === 'secret'}
-												<KeyRound class="text-muted-foreground size-3.5 shrink-0" />
+												<KeyRound class="size-3.5 shrink-0 text-muted-foreground" />
 											{:else}
-												<FileBadge class="text-muted-foreground size-3.5 shrink-0" />
+												<FileBadge class="size-3.5 shrink-0 text-muted-foreground" />
 											{/if}
 											<span class="min-w-0 truncate">
 												{cred.displayName ?? cred.hint ?? cred.keyId.slice(0, 8)}
@@ -222,7 +218,7 @@
 									{formatExpiry(row.soonestExpiry)}
 								</Badge>
 							{:else}
-								<span class="text-muted-foreground text-sm">—</span>
+								<span class="text-sm text-muted-foreground">—</span>
 							{/if}
 						</TableCell>
 						<TableCell class="text-right align-top">
@@ -236,8 +232,8 @@
 									templates={data.templates}
 									channels={data.channels}
 								>
-									{#snippet trigger()}
-										<Button variant="ghost" size="icon" aria-label="Override">
+									{#snippet trigger(props)}
+										<Button {...props} variant="ghost" size="icon" aria-label="Override">
 											<SlidersHorizontal class="size-4" />
 										</Button>
 									{/snippet}
@@ -253,7 +249,7 @@
 				{/each}
 				{#if filtered.length === 0}
 					<TableRow>
-						<TableCell colspan={4} class="text-muted-foreground py-8 text-center">
+						<TableCell colspan={4} class="py-8 text-center text-muted-foreground">
 							No app registrations match.
 						</TableCell>
 					</TableRow>
@@ -264,7 +260,7 @@
 
 	<div class="flex flex-col gap-3 md:hidden">
 		{#each filtered as row (row.objectId)}
-			<div class="border-border bg-card flex flex-col gap-3 rounded-md border p-3">
+			<div class="flex flex-col gap-3 rounded-md border border-border bg-card p-3">
 				<div class="flex items-start gap-2">
 					<div class="flex min-w-0 flex-1 flex-col gap-1">
 						<div class="flex flex-wrap items-center gap-2">
@@ -276,7 +272,7 @@
 								</Badge>
 							{/if}
 						</div>
-						<div class="text-muted-foreground truncate font-mono text-xs">{row.appId}</div>
+						<div class="truncate font-mono text-xs text-muted-foreground">{row.appId}</div>
 						{#if row.soonestExpiry}
 							<div>
 								<Badge variant={expiryBadgeVariant(row.soonestExpiry)}>
@@ -295,8 +291,8 @@
 							templates={data.templates}
 							channels={data.channels}
 						>
-							{#snippet trigger()}
-								<Button variant="ghost" size="icon" aria-label="Override">
+							{#snippet trigger(props)}
+								<Button {...props} variant="ghost" size="icon" aria-label="Override">
 									<SlidersHorizontal class="size-4" />
 								</Button>
 							{/snippet}
@@ -309,7 +305,7 @@
 					</div>
 				</div>
 				{#if row.credentials.length === 0}
-					<span class="text-muted-foreground text-sm">No credentials</span>
+					<span class="text-sm text-muted-foreground">No credentials</span>
 				{:else}
 					<ul class="flex flex-col gap-1.5">
 						{#each row.credentials as cred (cred.keyId)}
@@ -320,9 +316,9 @@
 									: ''}"
 							>
 								{#if cred.kind === 'secret'}
-									<KeyRound class="text-muted-foreground size-3.5 shrink-0" />
+									<KeyRound class="size-3.5 shrink-0 text-muted-foreground" />
 								{:else}
-									<FileBadge class="text-muted-foreground size-3.5 shrink-0" />
+									<FileBadge class="size-3.5 shrink-0 text-muted-foreground" />
 								{/if}
 								<span class="min-w-0 truncate">
 									{cred.displayName ?? cred.hint ?? cred.keyId.slice(0, 8)}
@@ -343,9 +339,7 @@
 			</div>
 		{/each}
 		{#if filtered.length === 0}
-			<div
-				class="border-border text-muted-foreground rounded-md border py-8 text-center text-sm"
-			>
+			<div class="rounded-md border border-border py-8 text-center text-sm text-muted-foreground">
 				No app registrations match.
 			</div>
 		{/if}
