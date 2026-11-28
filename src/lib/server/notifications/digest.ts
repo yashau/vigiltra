@@ -12,23 +12,21 @@ import {
 	type NotificationChannel,
 	type ThresholdSchedule
 } from '../db/schema';
-import { escapeHtml, sendToChannel } from './dispatch';
+import { sendToChannel } from './dispatch';
 import type { EmailEnv } from './email';
+import { renderDigest, type DigestItem, type RenderOptions } from './render';
 import { daysUntilExpiry, shouldFireToday } from './schedule';
 
-export type DigestEnv = EmailEnv;
+/** Every digest lists all credentials expired or expiring within this many days. */
+export const DIGEST_WINDOW_DAYS = 30;
 
-type FiringCredential = {
-	appDisplayName: string;
-	appId: string;
-	credential: Credential;
-	daysUntil: number;
-};
+export type DigestEnv = EmailEnv & Pick<RenderOptions, 'appUrl' | 'timeZone'>;
 
 type AppContext = {
 	displayName: string;
 	appId: string;
 	objectId: string;
+	kind: 'app_registration' | 'enterprise_app';
 	monitoringEnabled: boolean;
 	template: ThresholdSchedule;
 	channelIds: string[];
@@ -117,17 +115,19 @@ export async function runDigest(
 				displayName: a.displayName,
 				appId: a.appId,
 				objectId: a.objectId,
+				kind: a.kind,
 				monitoringEnabled: ov?.monitoringEnabled ?? true,
 				template,
 				channelIds
 			};
 		});
 
-		const monitoredIds = appCtx.filter((c) => c.monitoringEnabled).map((c) => c.objectId);
-		const allCreds =
-			monitoredIds.length === 0
-				? []
-				: await db.select().from(credentials).where(inArray(credentials.appObjectId, monitoredIds));
+		// Load everything and filter in JS: an `IN (...)` over every app ID would hit
+		// D1's 100-variable limit on larger tenants.
+		const monitored = new Set(appCtx.filter((c) => c.monitoringEnabled).map((c) => c.objectId));
+		const allCreds = (await db.select().from(credentials)).filter((c) =>
+			monitored.has(c.appObjectId)
+		);
 
 		const credsByApp = new Map<string, Credential[]>();
 		for (const c of allCreds) {
@@ -136,7 +136,10 @@ export async function runDigest(
 			credsByApp.set(c.appObjectId, arr);
 		}
 
-		const byChannel = new Map<string, FiringCredential[]>();
+		// Each digest lists every credential that has expired or expires within
+		// DIGEST_WINDOW_DAYS, but a channel is only sent one on a day when at least one
+		// of its credentials reaches a reminder day on its template.
+		const byChannel = new Map<string, { items: DigestItem[]; due: number }>();
 		let totalFired = 0;
 		const unroutedApps = new Set<string>();
 		let unrouted = 0;
@@ -145,28 +148,44 @@ export async function runDigest(
 			if (!ctx.monitoringEnabled) continue;
 			const creds = credsByApp.get(ctx.objectId) ?? [];
 			for (const cred of creds) {
-				if (cred.superseded) continue;
-				if (!shouldFireToday(cred.endDateTime, ctx.template, now, gapDays)) continue;
-				totalFired++;
+				if (cred.superseded || !cred.endDateTime) continue;
+				const daysUntil = daysUntilExpiry(cred.endDateTime, now);
+				const due = shouldFireToday(cred.endDateTime, ctx.template, now, gapDays);
+				const inWindow = daysUntil <= DIGEST_WINDOW_DAYS;
+				if (!due && !inWindow) continue;
+				if (due) totalFired++;
 				if (ctx.channelIds.length === 0) {
-					// Matched a threshold but has nowhere to go. Count it so the run is
-					// reported as failed instead of silently "completed".
-					unrouted++;
-					unroutedApps.add(ctx.displayName);
+					// Due but nowhere to go. Count it so the run is reported as failed
+					// instead of silently "completed".
+					if (due) {
+						unrouted++;
+						unroutedApps.add(ctx.displayName);
+					}
 					continue;
 				}
-				const firing: FiringCredential = {
-					appDisplayName: ctx.displayName,
+				const item: DigestItem = {
+					appName: ctx.displayName,
 					appId: ctx.appId,
-					credential: cred,
-					daysUntil: cred.endDateTime ? daysUntilExpiry(cred.endDateTime, now) : 0
+					appObjectId: ctx.objectId,
+					appKind: ctx.kind,
+					kind: cred.kind,
+					name: cred.displayName,
+					hint: cred.hint,
+					customKeyIdentifier: cred.customKeyIdentifier,
+					endDateTime: cred.endDateTime,
+					daysUntil,
+					dueToday: due
 				};
 				for (const channelId of ctx.channelIds) {
-					const arr = byChannel.get(channelId) ?? [];
-					arr.push(firing);
-					byChannel.set(channelId, arr);
+					const entry = byChannel.get(channelId) ?? { items: [], due: 0 };
+					entry.items.push(item);
+					if (due) entry.due++;
+					byChannel.set(channelId, entry);
 				}
 			}
+		}
+		for (const [channelId, entry] of byChannel) {
+			if (entry.due === 0) byChannel.delete(channelId);
 		}
 
 		const channelIds = [...byChannel.keys()];
@@ -188,14 +207,14 @@ export async function runDigest(
 		}
 
 		let channelsHit = 0;
-		for (const [channelId, items] of byChannel) {
+		for (const [channelId, { items }] of byChannel) {
 			const channel = channelById.get(channelId);
 			if (!channel) {
 				errors.push(`Channel ${channelId} not found`);
 				continue;
 			}
 			try {
-				await dispatchToChannel(env, channel, items, runDate);
+				await sendToChannel(env, channel, await renderDigest(items, { ...env, now }));
 				channelsHit++;
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
@@ -236,66 +255,4 @@ export async function runDigest(
 			.where(eq(notificationRuns.runDate, runDate));
 		throw err;
 	}
-}
-
-async function dispatchToChannel(
-	env: DigestEnv,
-	channel: NotificationChannel,
-	items: FiringCredential[],
-	runDate: string
-): Promise<void> {
-	await sendToChannel(env, channel, {
-		subject: `[Vigiltra] ${items.length} credential${items.length === 1 ? '' : 's'} — ${runDate}`,
-		text: renderText(items),
-		html: renderHtml(items),
-		telegram: renderTelegram(items)
-	});
-}
-
-function formatDays(days: number): string {
-	if (days < 0) return `expired ${Math.abs(days)}d ago`;
-	if (days === 0) return 'expires today';
-	if (days === 1) return 'expires tomorrow';
-	return `in ${days}d`;
-}
-
-function renderText(items: FiringCredential[]): string {
-	const lines = [
-		`Vigiltra — ${items.length} credential${items.length === 1 ? '' : 's'} firing today:`,
-		''
-	];
-	for (const it of items) {
-		const credLabel = it.credential.displayName ?? it.credential.hint ?? it.credential.keyId;
-		lines.push(
-			`• ${it.appDisplayName} (${it.appId}) — ${it.credential.kind} "${credLabel}" ${formatDays(
-				it.daysUntil
-			)}`
-		);
-	}
-	return lines.join('\n');
-}
-
-function renderHtml(items: FiringCredential[]): string {
-	const rows = items
-		.map((it) => {
-			const credLabel = it.credential.displayName ?? it.credential.hint ?? it.credential.keyId;
-			return `<li><strong>${escapeHtml(it.appDisplayName)}</strong> <code>${escapeHtml(
-				it.appId
-			)}</code> — ${it.credential.kind} "${escapeHtml(credLabel)}" ${formatDays(it.daysUntil)}</li>`;
-		})
-		.join('');
-	return `<p>Vigiltra — ${items.length} credential${
-		items.length === 1 ? '' : 's'
-	} firing today:</p><ul>${rows}</ul>`;
-}
-
-function renderTelegram(items: FiringCredential[]): string {
-	const header = `<b>Vigiltra</b> — ${items.length} credential${items.length === 1 ? '' : 's'} firing today:`;
-	const lines = items.map((it) => {
-		const credLabel = it.credential.displayName ?? it.credential.hint ?? it.credential.keyId;
-		return `• <b>${escapeHtml(it.appDisplayName)}</b> — ${it.credential.kind} "${escapeHtml(
-			credLabel
-		)}" ${formatDays(it.daysUntil)}`;
-	});
-	return [header, '', ...lines].join('\n');
 }

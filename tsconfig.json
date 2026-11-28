@@ -4,7 +4,8 @@
 		"checkJs": false,
 		"sourceMap": true,
 		"strict": true,
-		"types": ["$app/types", "./worker-configuration.d.ts"]
+		"types": ["$app/types", "./worker-configuration.d.ts"],
+		"jsx": "react-jsx"
 	},
 	"include": ["src", "vite.config.ts", "drizzle.config.ts"]
 }

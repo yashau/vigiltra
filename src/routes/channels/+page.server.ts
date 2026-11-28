@@ -6,11 +6,11 @@ import {
 	notificationChannels,
 	toPublicChannel,
 	type ChannelConfig,
-	type EmailChannelConfig,
 	type TelegramChannelConfig
 } from '#lib/server/db/schema.ts';
-import { sendEmailMessage } from '#lib/server/notifications/email.ts';
-import { sendTelegramMessage } from '#lib/server/notifications/telegram.ts';
+import { sendToChannel } from '#lib/server/notifications/dispatch.ts';
+import { renderTest } from '#lib/server/notifications/render.ts';
+import { messageOptions } from '#lib/server/settings.ts';
 import { env } from 'cloudflare:workers';
 import { field } from '#lib/server/form.ts';
 import type { PageServerLoad } from './$types';
@@ -125,24 +125,9 @@ export const actions: Actions = {
 			.limit(1);
 		if (!channel) return fail(404, { error: 'Channel not found' });
 
-		const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 		try {
-			if (channel.type === 'email') {
-				const text = `This is a Vigiltra test message sent at ${timestamp}.\n\nIf you received this, the channel is wired up correctly.`;
-				const html = `<p>This is a <strong>Vigiltra</strong> test message sent at <code>${timestamp}</code>.</p><p>If you received this, the channel is wired up correctly.</p>`;
-				await sendEmailMessage(
-					{ SEND_EMAIL: env.SEND_EMAIL },
-					channel.config as EmailChannelConfig,
-					'[Vigiltra] Test message',
-					text,
-					html
-				);
-			} else if (channel.type === 'telegram') {
-				const text = `<b>Vigiltra</b> — test message (${timestamp}).\n\nIf you received this, the channel is wired up correctly.`;
-				await sendTelegramMessage(channel.config as TelegramChannelConfig, text);
-			} else {
-				return fail(400, { error: `Unknown channel type: ${String(channel.type)}` });
-			}
+			const opts = messageOptions();
+			await sendToChannel({ SEND_EMAIL: env.SEND_EMAIL }, channel, await renderTest(opts));
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return fail(502, { error: message.length > 300 ? `${message.slice(0, 300)}…` : message });

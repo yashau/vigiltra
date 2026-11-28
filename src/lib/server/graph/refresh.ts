@@ -10,7 +10,7 @@ import {
 } from '../db/schema';
 import {
 	fetchAllAppRegistrations,
-	fetchAllSamlServicePrincipals,
+	fetchServicePrincipalsWithCredentials,
 	parseDate,
 	type FetchedApp,
 	type GraphKeyCredential,
@@ -33,11 +33,11 @@ export async function refreshGraphCache(db: Db, env: GraphEnv): Promise<void> {
 	let merged: FetchedApp[];
 	try {
 		const token = await getGraphToken(env);
-		const [apps, samlSps] = await Promise.all([
+		const [apps, sps] = await Promise.all([
 			fetchAllAppRegistrations(token),
-			fetchAllSamlServicePrincipals(token)
+			fetchServicePrincipalsWithCredentials(token)
 		]);
-		merged = mergeAppsAndServicePrincipals(apps, samlSps);
+		merged = mergeAppsAndServicePrincipals(apps, sps);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		await db
@@ -104,17 +104,17 @@ export async function refreshGraphCache(db: Db, env: GraphEnv): Promise<void> {
 	}
 }
 
-function mergeAppsAndServicePrincipals(apps: FetchedApp[], samlSps: FetchedApp[]): FetchedApp[] {
+function mergeAppsAndServicePrincipals(apps: FetchedApp[], sps: FetchedApp[]): FetchedApp[] {
 	const byAppId = new Map<string, FetchedApp>();
 	for (const app of apps) byAppId.set(app.appId, app);
 
-	for (const sp of samlSps) {
+	for (const sp of sps) {
 		const existing = byAppId.get(sp.appId);
 		if (!existing) {
 			byAppId.set(sp.appId, sp);
 			continue;
 		}
-		existing.hasSamlSso = true;
+		existing.hasSamlSso ||= sp.hasSamlSso;
 		existing.preferredSigningKeyThumbprint =
 			sp.preferredSigningKeyThumbprint ?? existing.preferredSigningKeyThumbprint;
 		existing.passwordCredentials = mergePasswordCredentials(

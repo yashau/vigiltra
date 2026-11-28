@@ -31,6 +31,7 @@ type GraphServicePrincipal = {
 	id: string;
 	appId: string;
 	displayName: string;
+	appOwnerOrganizationId?: string | null;
 	preferredSingleSignOnMode?: string | null;
 	preferredTokenSigningKeyThumbprint?: string | null;
 	passwordCredentials?: GraphPasswordCredential[];
@@ -81,34 +82,52 @@ export async function fetchAllAppRegistrations(token: string): Promise<FetchedAp
 	return out;
 }
 
-export async function fetchAllSamlServicePrincipals(token: string): Promise<FetchedApp[]> {
+/** Tenants that own Microsoft's first-party service principals. */
+const MICROSOFT_OWNER_TENANTS = new Set([
+	'f8cdef31-a31e-4b4a-93e4-5f571e91255a',
+	'72f988bf-86f1-41af-91ab-2d7cd011db47',
+	'33e01921-4d64-4f8c-a055-5bdaffd5e33d',
+	'cdc5aeea-15c5-4db6-b079-fcadd2505dc2'
+]);
+
+/**
+ * Every enterprise application (service principal) that carries its own secrets or
+ * certificates: SAML signing certificates, gallery apps, and credentials added
+ * directly to a service principal. Microsoft first-party service principals are
+ * skipped. Service principals without credentials are dropped.
+ */
+export async function fetchServicePrincipalsWithCredentials(token: string): Promise<FetchedApp[]> {
 	const select = [
 		'id',
 		'appId',
 		'displayName',
+		'appOwnerOrganizationId',
 		'preferredSingleSignOnMode',
 		'preferredTokenSigningKeyThumbprint',
 		'passwordCredentials',
 		'keyCredentials'
 	].join(',');
-	const filter = `preferredSingleSignOnMode eq 'saml'`;
-	let url: string | undefined =
-		`${GRAPH_BASE}/servicePrincipals?$select=${select}&$filter=${encodeURIComponent(filter)}&$top=999`;
+	let url: string | undefined = `${GRAPH_BASE}/servicePrincipals?$select=${select}&$top=999`;
 
 	const out: FetchedApp[] = [];
 	while (url) {
 		const res: Response = await fetch(url, {
-			headers: {
-				Authorization: `Bearer ${token}`,
-				ConsistencyLevel: 'eventual'
-			}
+			headers: { Authorization: `Bearer ${token}` }
 		});
 		if (!res.ok) {
 			const text = await res.text();
 			throw new Error(`Graph /servicePrincipals failed (${res.status}): ${text}`);
 		}
 		const json: GraphListResponse<GraphServicePrincipal> = await res.json();
-		for (const sp of json.value) out.push(toFetchedServicePrincipal(sp));
+		for (const sp of json.value) {
+			if (sp.appOwnerOrganizationId && MICROSOFT_OWNER_TENANTS.has(sp.appOwnerOrganizationId)) {
+				continue;
+			}
+			const hasCredentials =
+				(sp.passwordCredentials?.length ?? 0) > 0 || (sp.keyCredentials?.length ?? 0) > 0;
+			if (!hasCredentials) continue;
+			out.push(toFetchedServicePrincipal(sp));
+		}
 		url = json['@odata.nextLink'];
 	}
 	return out;
@@ -134,9 +153,12 @@ function toFetchedServicePrincipal(sp: GraphServicePrincipal): FetchedApp {
 		appId: sp.appId,
 		displayName: sp.displayName,
 		kind: 'enterprise_app',
-		hasSamlSso: true,
+		hasSamlSso: sp.preferredSingleSignOnMode === 'saml',
 		createdDateTime: null,
-		preferredSigningKeyThumbprint: sp.preferredTokenSigningKeyThumbprint ?? null,
+		preferredSigningKeyThumbprint:
+			sp.preferredSingleSignOnMode === 'saml'
+				? (sp.preferredTokenSigningKeyThumbprint ?? null)
+				: null,
 		passwordCredentials: sp.passwordCredentials ?? [],
 		keyCredentials: sp.keyCredentials ?? []
 	};

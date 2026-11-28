@@ -23,7 +23,8 @@
 		"db:generate": "drizzle-kit generate",
 		"db:migrate:local": "wrangler d1 migrations apply vigiltra-db --local",
 		"db:migrate:remote": "wrangler d1 migrations apply vigiltra-db --remote",
-		"db:studio": "drizzle-kit studio"
+		"db:studio": "drizzle-kit studio",
+		"email:dev": "email dev --dir src/lib/server/emails --port 3030"
 	},
 	"devDependencies": {
 		"@fontsource-variable/inter": "^5.3.0",
@@ -35,6 +36,8 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.2",
 		"@tailwindcss/vite": "^4.3.5",
 		"@types/node": "^26.6.11",
+		"@types/react": "^19.3.3",
+		"@types/react-dom": "^19.3.0",
 		"@vitest/browser-playwright": "catalog:",
 		"bits-ui": "^2.22.0",
 		"clsx": "^2.1.1",
@@ -58,8 +61,12 @@
 		"wrangler": "^4.168.0"
 	},
 	"dependencies": {
+		"@react-email/render": "^2.3.1",
 		"drizzle-orm": "^0.45.4",
-		"jose": "^6.2.18"
+		"jose": "^6.2.18",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1",
+		"react-email": "^6.11.17"
 	},
 	"imports": {
 		"#lib/*": "./src/lib/*"

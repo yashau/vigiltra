@@ -2,7 +2,8 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db';
 import { globalConfig, notificationChannels, type NotificationChannel } from '../db/schema';
 import type { EmailEnv } from './email';
-import { escapeHtml, sendToChannel } from './dispatch';
+import { sendToChannel } from './dispatch';
+import { renderAlert, type RenderOptions } from './render';
 
 /**
  * Sends an operational alert (refresh failure, undeliverable digest, …).
@@ -13,8 +14,7 @@ import { escapeHtml, sendToChannel } from './dispatch';
  */
 export async function sendSystemAlert(
 	db: Db,
-	env: EmailEnv,
-	title: string,
+	env: EmailEnv & Pick<RenderOptions, 'appUrl' | 'timeZone'>,
 	problems: string[]
 ): Promise<{ delivered: number; errors: string[] }> {
 	const [config] = await db.select().from(globalConfig).where(eq(globalConfig.id, 1)).limit(1);
@@ -23,26 +23,13 @@ export async function sendSystemAlert(
 	const global = all.filter((c) => globalIds.has(c.id));
 	const targets: NotificationChannel[] = global.length > 0 ? global : all;
 
-	const text = [`Vigiltra — ${title}`, '', ...problems.map((p) => `• ${p}`)].join('\n');
-	const html = `<p><strong>Vigiltra — ${escapeHtml(title)}</strong></p><ul>${problems
-		.map((p) => `<li>${escapeHtml(p)}</li>`)
-		.join('')}</ul>`;
-	const telegram = [
-		`<b>Vigiltra</b> — ${escapeHtml(title)}`,
-		'',
-		...problems.map((p) => `• ${escapeHtml(p)}`)
-	].join('\n');
+	const message = await renderAlert(problems, env);
 
 	let delivered = 0;
 	const errors: string[] = [];
 	for (const channel of targets) {
 		try {
-			await sendToChannel(env, channel, {
-				subject: `[Vigiltra] ⚠ ${title}`,
-				text,
-				html,
-				telegram
-			});
+			await sendToChannel(env, channel, message);
 			delivered++;
 		} catch (err) {
 			errors.push(

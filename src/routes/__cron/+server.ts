@@ -5,6 +5,7 @@ import { timingSafeEqual } from '#lib/server/crypto.ts';
 import { appRegistrations } from '#lib/server/db/schema.ts';
 import { refreshGraphCache } from '#lib/server/graph/refresh.ts';
 import { sendSystemAlert } from '#lib/server/notifications/alerts.ts';
+import { messageOptions } from '#lib/server/settings.ts';
 import { runDigest, type DigestResult } from '#lib/server/notifications/digest.ts';
 import type { RequestHandler } from './$types';
 
@@ -24,6 +25,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 
 	const problems: string[] = [];
+	const delivery = { SEND_EMAIL: env.SEND_EMAIL, ...messageOptions() };
 
 	let refreshError: string | null = null;
 	try {
@@ -49,7 +51,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 	let digest: DigestResult | null = null;
 	try {
-		digest = await runDigest(locals.db, { SEND_EMAIL: env.SEND_EMAIL });
+		digest = await runDigest(locals.db, delivery);
 		for (const e of digest.errors) problems.push(`Digest: ${e}`);
 	} catch (err) {
 		problems.push(`Digest run failed: ${message(err)}`);
@@ -58,12 +60,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	let alert: { delivered: number; errors: string[] } | null = null;
 	if (problems.length > 0) {
 		try {
-			alert = await sendSystemAlert(
-				locals.db,
-				{ SEND_EMAIL: env.SEND_EMAIL },
-				'daily run needs attention',
-				problems
-			);
+			alert = await sendSystemAlert(locals.db, delivery, problems);
 		} catch (err) {
 			alert = { delivered: 0, errors: [message(err)] };
 		}
