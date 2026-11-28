@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt } from 'drizzle-orm';
 import type { Db } from '../db';
 import {
 	appRegistrations,
@@ -80,6 +80,18 @@ export async function runDigest(
 			set: { status: 'pending', startedAt: now, summary: null, completedAt: null }
 		});
 
+	// Catch up on thresholds crossed since the last completed run, so a missed or
+	// failed cron day doesn't drop that day's warnings.
+	const [previous] = await db
+		.select({ runDate: notificationRuns.runDate })
+		.from(notificationRuns)
+		.where(and(eq(notificationRuns.status, 'completed'), lt(notificationRuns.runDate, runDate)))
+		.orderBy(desc(notificationRuns.runDate))
+		.limit(1);
+	const gapDays = previous
+		? Math.round((Date.parse(runDate) - Date.parse(previous.runDate)) / 86_400_000)
+		: 1;
+
 	const errors: string[] = [];
 
 	try {
@@ -134,7 +146,7 @@ export async function runDigest(
 			const creds = credsByApp.get(ctx.objectId) ?? [];
 			for (const cred of creds) {
 				if (cred.superseded) continue;
-				if (!shouldFireToday(cred.endDateTime, ctx.template, now)) continue;
+				if (!shouldFireToday(cred.endDateTime, ctx.template, now, gapDays)) continue;
 				totalFired++;
 				if (ctx.channelIds.length === 0) {
 					// Matched a threshold but has nowhere to go. Count it so the run is

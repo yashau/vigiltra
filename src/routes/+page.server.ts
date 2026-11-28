@@ -183,7 +183,7 @@ export const actions: Actions = {
 		const appId = field(form, 'appId');
 		const rawTemplateId = field(form, 'templateId');
 		const useCustomChannels = form.get('useCustomChannels') === 'true';
-		const channelIds = form.getAll('channelIds').map((v) => String(v));
+		const channelIds = form.getAll('channelIds').filter((v): v is string => typeof v === 'string');
 
 		if (!objectId || !appId) return fail(400, { error: 'Missing objectId/appId' });
 
