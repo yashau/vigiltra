@@ -14,7 +14,7 @@ Vigiltra's own Graph reader secret is an app registration in the same tenant, so
 
 ## What gets sent, and when
 
-A daily run at **09:00 UTC** refreshes the cache from Graph and then works out what to send.
+A daily run at **04:00 UTC** (09:00 in Malé) refreshes the cache from Graph and then works out what to send.
 
 - **Reminder days.** Each credential follows a threshold template. The built-in **Default** reminds 30 and 14 days before expiry, then every day from 7 days out, and every day after it has expired until it is replaced. **Aggressive** adds 60 days; **Minimal** starts at 7. You can make your own under **Templates** and choose the default under **Settings**.
 - **One digest per channel.** On a day when at least one of a channel's credentials reaches a reminder day, that channel gets one message listing **everything** that has expired or expires within the next 30 days, soonest first — so nothing in that window is ever left out of the email.
@@ -105,8 +105,8 @@ Copy the returned `database_id` for the next step.
 	},
 	"send_email": [{ "name": "SEND_EMAIL" }],
 	"triggers": {
-		// Daily at 09:00 UTC: refresh the Graph cache, then send notifications
-		"crons": ["0 9 * * *"]
+		// Daily at 04:00 UTC (09:00 Malé): refresh the Graph cache, then send notifications
+		"crons": ["0 4 * * *"]
 	}
 }
 ```
@@ -171,7 +171,7 @@ Nothing is sent until a channel is assigned.
 3. `pnpm dev` — Cloudflare Access is bypassed and a synthetic `Dev User` is signed in.
 
 To run the daily job against the built Worker, `pnpm preview`, then
-`curl "http://localhost:4173/cdn-cgi/handler/scheduled?cron=0+9+*+*+*"`. Emails sent locally are written to files whose paths appear in the log. (The adapter's Worker is unbundled, so wrangler's older `/__scheduled` route is not available.)
+`curl "http://localhost:4173/cdn-cgi/handler/scheduled?cron=0+4+*+*+*"`. Emails sent locally are written to files whose paths appear in the log. (The adapter's Worker is unbundled, so wrangler's older `/__scheduled` route is not available.)
 
 Preview the email templates with `pnpm email:dev` (http://localhost:3030); the first run installs React Email's preview server.
 

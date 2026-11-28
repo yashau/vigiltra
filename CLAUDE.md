@@ -9,7 +9,7 @@ Single-tenant Microsoft Entra credential-expiry monitor. SvelteKit 3 + Svelte 5 
 - `pnpm run deploy` — build and push to Cloudflare. `pnpm deploy` alone hits pnpm's built-in command; always use `pnpm run deploy`.
 - `pnpm db:generate` — regenerate SQL migration from `schema.ts`
 - `pnpm db:migrate:remote` / `--local` — apply migrations
-- `pnpm preview` — build and run the Worker in workerd; trigger the cron with `curl "http://localhost:4173/cdn-cgi/handler/scheduled?cron=0+9+*+*+*"`
+- `pnpm preview` — build and run the Worker in workerd; trigger the cron with `curl "http://localhost:4173/cdn-cgi/handler/scheduled?cron=0+4+*+*+*"`
 
 ## Repo layout
 

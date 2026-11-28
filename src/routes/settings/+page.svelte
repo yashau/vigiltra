@@ -155,7 +155,7 @@
 		<CardHeader>
 			<CardTitle>Recent daily runs</CardTitle>
 			<CardDescription>
-				The last 14 digest runs (09:00 UTC). A failed run also sends an alert to your channels.
+				The last 14 daily runs. A failed run also sends an alert to your channels.
 			</CardDescription>
 		</CardHeader>
 		<CardContent>
