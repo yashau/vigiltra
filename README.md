@@ -8,7 +8,7 @@ Runs as a SvelteKit app on a Cloudflare Worker. No servers to patch, no cron box
 
 - **App registration client secrets** (`passwordCredentials`)
 - **App registration certificates** (`keyCredentials`)
-- **SAML enterprise app signing certificates** (`servicePrincipals` with `preferredSingleSignOnMode eq 'saml'`). Merged into their matching app registration by `appId`, with the preferred signing cert marked in the UI.
+- **Enterprise app credentials** (`servicePrincipals`): SAML signing certificates and any secret or certificate on a service principal the tenant owns (Microsoft first-party service principals are skipped). Merged into their matching app registration by `appId`, with the preferred SAML signing cert marked in the UI.
 - **Superseded credentials**: when a provider adds a new certificate without deleting the old one, Vigiltra flags the older one as superseded and suppresses its notifications.
 
 ## Architecture
@@ -77,6 +77,12 @@ Copy the returned `database_id` — you'll need it in `wrangler.jsonc`.
 			"migrations_dir": "./drizzle"
 		}
 	],
+	"vars": {
+		// Used for links in notification emails (the dashboard, run history)
+		"APP_URL": "https://vigiltra.example.com",
+		// IANA time zone for dates in notifications; defaults to UTC
+		"DISPLAY_TIMEZONE": "Indian/Maldives"
+	},
 	"send_email": [{ "name": "SEND_EMAIL" }],
 	"triggers": {
 		// Daily at 09:00 UTC — refresh Graph cache, then send notification digest
@@ -248,6 +254,7 @@ unbundled, so wrangler's older `/__scheduled` route is not available.)
 | `pnpm db:migrate:local`  | Apply migrations to local D1               |
 | `pnpm db:migrate:remote` | Apply migrations to remote D1              |
 | `pnpm db:studio`         | Open Drizzle Studio                        |
+| `pnpm email:dev`         | React Email preview server on :3030        |
 
 ## How it works
 
@@ -255,8 +262,8 @@ unbundled, so wrangler's older `/__scheduled` route is not available.)
 
 At 09:00 UTC the `scheduled` handler (added to the adapter's Worker by [scripts/add-scheduled.mjs](scripts/add-scheduled.mjs)) POSTs to `/__cron` with the `x-cron-secret` header. The endpoint:
 
-1. Calls `refreshGraphCache` — pulls `/applications` and `/servicePrincipals` (SAML-filtered) in parallel, merges them by `appId`, computes `superseded` flags per app, and replaces the cache in a single D1 `batch()` transaction. Apps deleted in Entra drop out here, along with their per-app overrides.
-2. Calls `runDigest` — loads each monitored app's threshold schedule and notification channels, and sends one combined message per channel.
+1. Calls `refreshGraphCache` — pulls `/applications` and every tenant-owned `/servicePrincipals` entry that carries credentials in parallel, merges them by `appId`, computes `superseded` flags per app, and replaces the cache in a single D1 `batch()` transaction. Apps deleted in Entra drop out here, along with their per-app overrides.
+2. Calls `runDigest` — loads each monitored app's threshold schedule and notification channels. A channel gets a digest on any day one of its credentials reaches a reminder day on its template, and that digest lists **every** credential that has expired or expires within 30 days, soonest first, with a deep link to where it's managed in Entra.
 3. If anything went wrong — the Graph refresh failed, a credential hit a threshold but had no channel to go to, or a channel failed to send — it sends a **⚠ daily run needs attention** alert to the global channels (or to every channel if none is global) and responds `500`, so the cron invocation shows as failed in the Cloudflare dashboard.
 
 The last 14 runs, with their errors, are listed under **Settings → Recent daily runs**. Every page shows a red banner while no notification channel is assigned.
@@ -268,6 +275,10 @@ Each template is a `{ fires: number[], notify_past_expiry: boolean }`. `fires` i
 ### Per-app overrides
 
 Any app can override the default template and/or notification channels. Monitoring can also be toggled off entirely per app.
+
+### Notification emails
+
+Emails are [React Email](https://react.email) templates in [src/lib/server/emails/](src/lib/server/emails/) (digest, alert, channel test), rendered in the Worker at send time. Shared parts live in `_shared/` (`layout.tsx`, `theme.ts`); the wording shared with the plain-text and Telegram versions is in [wording.ts](src/lib/server/notifications/wording.ts). Preview them with `pnpm email:dev`; the first run installs React Email's preview server.
 
 ### Notification channels
 

@@ -18,7 +18,8 @@ Single-tenant Microsoft Entra credential-expiry monitor. SvelteKit 3 + Svelte 5 
 - [src/routes/\_\_cron/+server.ts](src/routes/__cron/+server.ts) — daily digest endpoint (secret-gated)
 - [src/lib/server/db/schema.ts](src/lib/server/db/schema.ts) — Drizzle schema; source of truth for all tables
 - [src/lib/server/graph/](src/lib/server/graph/) — Graph client, token, refresh pipeline
-- [src/lib/server/notifications/](src/lib/server/notifications/) — digest runner, schedule logic, email + telegram dispatch
+- [src/lib/server/notifications/](src/lib/server/notifications/) — digest runner, schedule logic, wording, rendering, email + telegram dispatch
+- [src/lib/server/emails/](src/lib/server/emails/) — React Email templates (one per email, default export + `PreviewProps`); shared parts in `_shared/` (the `_` keeps `email dev` from listing them)
 - [src/lib/components/](src/lib/components/) — shadcn-svelte components and app-specific dialogs
 - [drizzle/](drizzle/) — generated SQL migrations + meta (do not hand-edit)
 
@@ -45,6 +46,7 @@ Single-tenant Microsoft Entra credential-expiry monitor. SvelteKit 3 + Svelte 5 
 - **Cron entry**: the adapter only exports `fetch`. [scripts/add-scheduled.mjs](scripts/add-scheduled.mjs) runs after `vp build`, writes `.svelte-kit/cloudflare/worker/entry.js` with a `scheduled` handler and points the generated `wrangler.json` at it. The cron POST must carry a `Content-Type` — SvelteKit 3 rejects body-less POSTs without one as cross-site form submissions (403).
 - **`/__cron` fails loudly**: any refresh error, unrouted credential or channel error sends a system alert ([alerts.ts](src/lib/server/notifications/alerts.ts)) and returns 500 so the invocation is marked failed. Don't make it swallow errors again.
 - **`app_reg_overrides` has no FK to `app_registrations`** on purpose: refresh deletes and re-inserts every app, and a cascading FK wiped all overrides daily. Orphaned overrides are pruned inside the refresh batch.
+- **Emails**: React Email, styled like Ilma's (`_shared/theme.ts` is the shadcn neutral tokens as hex). Tables and inline styles; one `<style>` block for dark mode and phone width; Outlook's conditional CSS goes through the `<vg-raw>` carrier that `render.ts` unwraps. No images: the host is behind Cloudflare Access, so a logo would never load in a mail client. Word every string in `wording.ts` so HTML, text and Telegram stay in step.
 - **TypeScript stays on 6.x** until SvelteKit and svelte-check support TS 7.
 
 ## Bootstrap
